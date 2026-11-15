@@ -44,11 +44,11 @@ enum WidgetPreview {
     }
 
     @available(iOS 17.0, *)
-    private static func live(rest: Bool) -> (WorkoutActivityAttributes, WorkoutActivityAttributes.ContentState)? {
-        let end = (Date().timeIntervalSince1970 + 75) * 1000
+    private static func live(rest: Bool, skip: String = "Skip", endsIn: Double = 75) -> (WorkoutActivityAttributes, WorkoutActivityAttributes.ContentState)? {
+        let end = (Date().timeIntervalSince1970 + endsIn) * 1000
         guard let a = decode(WorkoutActivityAttributes.self, """
         {"v":1,"wid":"preview","start":null,"accent":"#30d158","ink":"#000000",
-         "labels":{"done":"Done","rest":"Rest","next":"Up next","allDone":"All sets done","restOver":"Rest’s over. Next set!"}}
+         "labels":{"done":"Done","rest":"Rest","next":"Up next","allDone":"All sets done","restOver":"Rest’s over. Next set!","skip":"\(skip)"}}
         """), let s = decode(WorkoutActivityAttributes.ContentState.self, """
         {"name":"Push Day","cur":{"exId":"0025","entryIdx":0,"setIdx":2,"exName":"Barbell Bench Press","setLine":"Set 3 of 4",
           "target":"80 kg × 6","restAfter":120},"ahead":[],"restEndsAt":\(rest ? String(end) : "null"),"restLeft":null,
@@ -96,6 +96,15 @@ enum WidgetPreview {
             }
             if case let (a, s)? = live(rest: true) {
                 save("live-lock-resting", CGSize(width: 370, height: 150), dark: dark, radius: 24, padding: 0) { LiveLockView(attributes: a, state: s) }
+                // A narrow phone and a long "Skip": the buttons take a row of their own.
+                save("live-lock-resting-narrow", CGSize(width: 330, height: 160), dark: dark, radius: 24, padding: 0) { LiveLockView(attributes: a, state: s) }
+            }
+            if case let (a, s)? = live(rest: true, skip: "Überspringen") {
+                save("live-lock-resting-long", CGSize(width: 370, height: 160), dark: dark, radius: 24, padding: 0) { LiveLockView(attributes: a, state: s) }
+            }
+            // A rest whose end has passed (the activity's stale date): the set up next, with Done.
+            if case let (a, s)? = live(rest: true, endsIn: -5) {
+                save("live-lock-rest-over", CGSize(width: 370, height: 150), dark: dark, radius: 24, padding: 0) { LiveLockView(attributes: a, state: s.shown()) }
             }
         }
         // The Lock Screen's accessories and the Dynamic Island are drawn light on dark.
@@ -111,6 +120,8 @@ enum WidgetPreview {
                 }
             }
             save("island-minimal", CGSize(width: 37, height: 37), dark: true, radius: 18.5, padding: 2) { LiveMinimal(attributes: a, state: s) }
+            // The expanded island's bottom row.
+            save("island-bottom", CGSize(width: 340, height: 60), dark: true, radius: 18, padding: 10) { LiveControls(attributes: a, state: s) }
         }
         try? "done".write(to: dir.appendingPathComponent("done.txt"), atomically: true, encoding: .utf8)
     }

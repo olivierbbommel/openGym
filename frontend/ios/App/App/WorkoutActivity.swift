@@ -57,6 +57,19 @@ struct WorkoutActivityAttributes: ActivityAttributes {
         var done: Int
         var total: Int
 
+        /// When the running rest ends, as the activity's stale date: iOS draws the activity again
+        /// then (WorkoutLiveActivity), so a rest over does not sit at 0:00 until the app updates it.
+        var restEnd: Date? { restEndsAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
+
+        /// The state as it reads at `now`: a rest whose end has passed is over.
+        func shown(at now: Date = Date()) -> ContentState {
+            guard let end = restEnd, end <= now else { return self }
+            var s = self
+            s.restEndsAt = nil
+            s.restTotal = nil
+            return s
+        }
+
         /// The running rest as a range Text(timerInterval:) can count down, or nil.
         var restRange: ClosedRange<Date>? {
             guard let end = restEndsAt else { return nil }
@@ -224,7 +237,7 @@ enum LiveActivityTick {
             next.restEndsAt = nil
             next.restTotal = nil
         }
-        await activity.update(ActivityContent(state: next, staleDate: nil))
+        await activity.update(ActivityContent(state: next, staleDate: next.restEnd))
         NotificationCenter.default.post(name: LiveActivityQueue.didChange, object: nil)
     }
 
@@ -244,7 +257,7 @@ enum LiveActivityTick {
         LiveActivityQueue.append(["id": UUID().uuidString, "type": "restAdd", "wid": wid, "sec": seconds,
                                   "at": (now.timeIntervalSince1970 * 1000).rounded()])
         if await restBooked() { bookRestOver(at: end, title: activity.attributes.labels.restOver) }
-        await activity.update(ActivityContent(state: next, staleDate: nil))
+        await activity.update(ActivityContent(state: next, staleDate: next.restEnd))
         NotificationCenter.default.post(name: LiveActivityQueue.didChange, object: nil)
     }
 
@@ -258,7 +271,7 @@ enum LiveActivityTick {
         LiveActivityQueue.append(["id": UUID().uuidString, "type": "restSkip", "wid": wid,
                                   "at": (now.timeIntervalSince1970 * 1000).rounded()])
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [restRequestId])
-        await activity.update(ActivityContent(state: next, staleDate: nil))
+        await activity.update(ActivityContent(state: next, staleDate: next.restEnd))
         NotificationCenter.default.post(name: LiveActivityQueue.didChange, object: nil)
     }
 

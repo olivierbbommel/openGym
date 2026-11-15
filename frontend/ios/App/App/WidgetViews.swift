@@ -397,29 +397,70 @@ struct LiveRest: View {
     }
 }
 
-/// During a rest: +15 s and Skip (AddRestIntent, SkipRestIntent); during a set: Done.
+/// During a rest: +15 s and Skip (AddRestIntent, SkipRestIntent); during a set: Done. `wide`
+/// stretches the buttons to share the row (the row of their own); otherwise each is as wide as its
+/// label, on one line.
 @available(iOS 17.0, *)
 struct LiveActions: View {
     let attributes: WorkoutActivityAttributes
     let state: WorkoutActivityAttributes.ContentState
+    var wide = false
 
     var body: some View {
         if state.restRange != nil {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Button(intent: AddRestIntent(wid: attributes.wid)) {
                     Text(verbatim: "+15 s").font(.subheadline.weight(.semibold)).monospacedDigit()
+                        .lineLimit(1).fixedSize()
+                        .frame(maxWidth: wide ? .infinity : nil)
                 }
                 .buttonStyle(.bordered)
                 Button(intent: SkipRestIntent(wid: attributes.wid)) {
                     Label(attributes.labels.skip ?? "Skip", systemImage: "forward.end.fill")
                         .font(.subheadline.weight(.semibold))
+                        .lineLimit(1).fixedSize()
                         .foregroundStyle(Color(hex: attributes.ink) ?? .black)
+                        .frame(maxWidth: wide ? .infinity : nil)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(hex: attributes.accent) ?? .green)
             }
         } else if let c = state.cur {
-            LiveDoneButton(attributes: attributes, cur: c)
+            LiveDoneButton(attributes: attributes, cur: c, wide: wide)
+        }
+    }
+}
+
+/**
+ * How far along the session is, with the buttons: on one row when the buttons fit beside a bar
+ * still worth showing, else the buttons on a row of their own under it, sharing its width. Never
+ * squeezed: a label wrapping letter by letter (a long "Skip" in some languages, a narrow phone)
+ * was what this replaced.
+ */
+@available(iOS 17.0, *)
+struct LiveControls: View {
+    let attributes: WorkoutActivityAttributes
+    let state: WorkoutActivityAttributes.ContentState
+
+    private var progress: some View {
+        HStack(spacing: 10) {
+            ProgressBar(value: Double(state.done) / Double(max(1, state.total)), accent: Color(hex: attributes.accent) ?? .green)
+                .frame(minWidth: 56)
+            Text("\(state.done)/\(state.total)").font(.caption.weight(.semibold)).monospacedDigit()
+                .foregroundStyle(.secondary).lineLimit(1).fixedSize()
+        }
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                progress
+                LiveActions(attributes: attributes, state: state).fixedSize()
+            }
+            VStack(spacing: 8) {
+                progress
+                LiveActions(attributes: attributes, state: state, wide: true)
+            }
         }
     }
 }
@@ -444,12 +485,15 @@ struct LiveSetTitle: View {
 struct LiveDoneButton: View {
     let attributes: WorkoutActivityAttributes
     let cur: WorkoutActivityAttributes.SetInfo
+    var wide = false
 
     var body: some View {
         Button(intent: DoneSetIntent(wid: attributes.wid, exId: cur.exId, entryIdx: cur.entryIdx, setIdx: cur.setIdx)) {
             Label(attributes.labels.done, systemImage: "checkmark")
                 .font(.subheadline.weight(.semibold))
+                .lineLimit(1).fixedSize()
                 .foregroundStyle(Color(hex: attributes.ink) ?? .black)
+                .frame(maxWidth: wide ? .infinity : nil)
         }
         .buttonStyle(.borderedProminent)
         .tint(Color(hex: attributes.accent) ?? .green)
@@ -463,7 +507,6 @@ struct LiveLockView: View {
     let state: WorkoutActivityAttributes.ContentState
 
     var body: some View {
-        let accent = Color(hex: attributes.accent) ?? .green
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -483,11 +526,7 @@ struct LiveLockView: View {
                     }
                 }
             }
-            HStack(spacing: 10) {
-                ProgressBar(value: Double(state.done) / Double(max(1, state.total)), accent: accent)
-                Text("\(state.done)/\(state.total)").font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
-                LiveActions(attributes: attributes, state: state)
-            }
+            LiveControls(attributes: attributes, state: state)
         }
         .padding(16)
     }
