@@ -293,6 +293,11 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
                 self.dropClips()
                 self.stopHold()
                 self.skipRest()
+            } else if next.workout != nil && next.workout?.id == before.workout?.id && next.entryIndex != before.entryIndex {
+                // The phone moved on (SessionCore.applySnapshot follows it): the new exercise starts
+                // from its first set not done, not from a set picked earlier here.
+                self.picked = [:]
+                self.ackRestOver()
             } else if next.workout != nil && next.workout?.id != before.workout?.id {
                 // A workout this watch picks up (the app opened mid-workout, or the phone started one).
                 self.setStartedAt = Date()

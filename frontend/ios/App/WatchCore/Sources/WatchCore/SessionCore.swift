@@ -31,6 +31,10 @@ import Foundation
  *       the phone writes them into the saved workout.
  *   started on the watch while the phone was away
  *       kept until the phone reports it back running; a snapshot without it does not end it.
+ *   the lifter goes on with the phone in hand (the watch on the wrist, a workout started on the phone)
+ *       the watch follows: when the phone moves to another exercise, or the sets of the exercise
+ *       on the watch are all done there, the watch shows the phone's exercise. Not while the watch
+ *       itself has ticks the phone has not shown yet: then the watch leads and the phone catches up.
  */
 
 struct PendingTick: Codable, Equatable {
@@ -69,6 +73,14 @@ struct SessionState: Codable, Equatable {
     var edits: [WatchEdit]?
     /// The exercises beside the ready routines' that the watch can add or swap in.
     var catalog: ExerciseCatalog?
+    /// Where the phone was in the last snapshot (its exercise's id and place), so the watch can tell
+    /// when the phone moves on (applySnapshot) and follow it.
+    var phoneAt: PhonePlace?
+}
+
+struct PhonePlace: Codable, Equatable {
+    var exId: String
+    var entry: Int
 }
 
 /// A change made here to the session's shape, as it is laid over a snapshot again.
@@ -176,9 +188,45 @@ enum SessionCore {
                 }
             }
         }
+        // Where the phone is: the exercise its page shows (its id, found again after the watch's own
+        // edits above moved it), and whether the phone moved since the last snapshot.
+        let phoneCur = snap.active.flatMap { a in a.entries.indices.contains(a.cur) ? PhonePlace(exId: a.entries[a.cur].id, entry: a.cur) : nil }
+        if !same {
+            s.phoneAt = phoneCur
+        } else if let at = phoneCur {
+            let moved = s.phoneAt != at
+            // The exercise on the watch was open and the phone has just done its last set.
+            let wasOpen = s.workout.map { w in w.entries.indices.contains(s.entryIndex) && w.entries[s.entryIndex].sets.contains { !$0.done } } ?? false
+            let nowDone = next.entries.indices.contains(s.entryIndex) && !next.entries[s.entryIndex].sets.contains { !$0.done }
+            if s.pending.isEmpty {
+                let there = place(of: at, in: next)
+                if moved, let ei = there {
+                    s.entryIndex = ei
+                } else if wasOpen && nowDone {
+                    // The phone stays on an exercise with sets left (another one): there. Otherwise (its
+                    // list view does not move on by itself) the next one with sets left, as after a
+                    // tick here, superset turns included; the Finish page when none is left.
+                    if let ei = there, ei != s.entryIndex, next.entries[ei].sets.contains(where: { !$0.done }) {
+                        s.entryIndex = ei
+                    } else {
+                        var t = s
+                        t.workout = next
+                        s.entryIndex = self.next(after: t, entry: s.entryIndex, set: max(0, next.entries[s.entryIndex].sets.count - 1)).entry
+                    }
+                }
+            }
+            s.phoneAt = at
+        }
         s.entryIndex = min(max(0, s.entryIndex), next.entries.count)   // the last page is Finish
         s.workout = next
         return s
+    }
+
+    /// The phone's exercise in the watch's list: at its own place when it is there, else the
+    /// nearest one with its id (the watch added or moved exercises the phone has not applied yet).
+    static func place(of at: PhonePlace, in w: ActiveWorkout) -> Int? {
+        if w.entries.indices.contains(at.entry), w.entries[at.entry].id == at.exId { return at.entry }
+        return w.entries.indices.filter { w.entries[$0].id == at.exId }.min { abs($0 - at.entry) < abs($1 - at.entry) }
     }
 
     /// One side of a per-side set done, the row's own numbers following both sides (as the phone's

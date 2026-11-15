@@ -56,6 +56,58 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertTrue(back.workout?.entries[0].sets[0].done ?? false)
     }
 
+    func testFollowsThePhoneToTheNextExercise() {
+        // A workout started on the phone, the watch on the first exercise.
+        var s = SessionCore.applySnapshot(SessionState(), snap(workout("p1", sets: [row(60, 8), row(60, 8)])))
+        XCTAssertEqual(s.entryIndex, 0)
+        // A set ticked on the phone: still the first exercise, the next set up.
+        s = SessionCore.applySnapshot(s, snap(workout("p1", sets: [row(60, 8, done: true, at: 1), row(60, 8)])))
+        XCTAssertEqual(s.entryIndex, 0)
+        XCTAssertEqual(SessionCore.setIndex(s, entry: 0), 1)
+        // Its last set ticked and the phone on to the next exercise: the watch follows.
+        s = SessionCore.applySnapshot(s, snap(workout("p1", sets: [row(60, 8, done: true, at: 1), row(60, 8, done: true, at: 2)], cur: 1)))
+        XCTAssertEqual(s.entryIndex, 1)
+        XCTAssertEqual(SessionCore.setIndex(s, entry: 1), 0)
+    }
+
+    func testFollowsWhenThePhoneDoesTheLastSetWithoutMovingOn() {
+        var s = SessionCore.applySnapshot(SessionState(), snap(workout("p1", sets: [row(60, 8)], cur: 1)))
+        XCTAssertEqual(s.entryIndex, 1)
+        s.entryIndex = 0   // paged back on the watch
+        // The phone stays on the second exercise; the watch stays where it was paged to.
+        s = SessionCore.applySnapshot(s, snap(workout("p1", sets: [row(60, 8)], cur: 1)))
+        XCTAssertEqual(s.entryIndex, 0)
+        // The phone ticks the last set of the exercise on the watch: the watch goes to the phone's.
+        s = SessionCore.applySnapshot(s, snap(workout("p1", sets: [row(60, 8, done: true, at: 5)], cur: 1)))
+        XCTAssertEqual(s.entryIndex, 1)
+    }
+
+    func testMovesOnWhenThePhoneDoesTheLastSetAndStays() {
+        // The phone's list view: its last set of the first exercise ticked, the page still on it.
+        var s = SessionCore.applySnapshot(SessionState(), snap(workout("p1", sets: [row(60, 8)])))
+        s = SessionCore.applySnapshot(s, snap(workout("p1", sets: [row(60, 8, done: true, at: 5)])))
+        XCTAssertEqual(s.entryIndex, 1, "the watch shows the next exercise with sets left")
+    }
+
+    func testPagingOnTheWatchStaysWhileThePhoneStaysPut() {
+        var s = SessionCore.applySnapshot(SessionState(), snap(workout("p1", sets: [row(60, 8), row(60, 8)])))
+        s.entryIndex = 1   // a look at what comes next
+        s = SessionCore.applySnapshot(s, snap(workout("p1", sets: [row(60, 8), row(60, 8)])))
+        XCTAssertEqual(s.entryIndex, 1, "a snapshot with the phone where it was does not pull the watch back")
+    }
+
+    func testTheWatchLeadsWhileItsOwnTicksAreUnconfirmed() {
+        var s = SessionCore.applySnapshot(SessionState(), snap(workout("p1", sets: [row(60, 8)])))
+        // Done at the wrist, the watch moves on by itself and ticks a set there.
+        s = SessionCore.tick(s, entry: 0, set: 0, w: 60, r: 8, at: 1000, id: "e1").0
+        s.entryIndex = 1
+        s = SessionCore.tick(s, entry: 1, set: 0, w: 40, r: 8, at: 2000, id: "e2").0
+        s.entryIndex = 2
+        // The phone has the first tick only and stands on the second exercise: the watch stays.
+        s = SessionCore.applySnapshot(s, snap(workout("p1", sets: [row(60, 8, done: true, at: 1000)], cur: 1)))
+        XCTAssertEqual(s.entryIndex, 2)
+    }
+
     func testFinishedOnTheWatchStaysFinishedThoughThePhoneHasNotHeard() {
         var s = SessionCore.applySnapshot(SessionState(), snap(workout("p1", sets: [row(60, 8)])))
         let (f, event) = SessionCore.finish(s, at: 5000, id: "f1")
