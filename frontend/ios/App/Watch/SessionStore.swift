@@ -255,6 +255,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     /// now (Apple expects one right away), for the workout the phone sent or is about to send.
     func openedForWorkout() {
         DispatchQueue.main.async {
+            self.openedForWorkoutAt = Date()
             self.log("opened by the phone for a workout")
             if WCSession.isSupported(), let json = WCSession.default.receivedApplicationContext["snapshot"] as? String {
                 self.apply(json: json)
@@ -265,6 +266,19 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
                 if self.state.workout == nil { self.health.end(save: false) }
             }
         }
+    }
+
+    /// When HealthKit last opened the app for a workout started on the iPhone: its session runs
+    /// before the workout itself has come, and is not taken for one left over meanwhile.
+    private var openedForWorkoutAt: Date?
+
+    /// No workout here, so no workout session either (SessionPolicy.endsOrphan). Without this, a
+    /// session watchOS handed back after a relaunch, once the phone's Finish had already come, ran
+    /// on for hours, and watchOS brought the app back every time it was left.
+    func endOrphanSession() {
+        guard !isDemo else { return }
+        guard SessionPolicy.endsOrphan(workoutHere: state.workout != nil, openedForPhoneAt: openedForWorkoutAt, now: Date()) else { return }
+        health.endOrphan()
     }
 
     /* ---------- snapshots from the phone ---------- */
@@ -293,6 +307,9 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
                 self.dropClips()
                 self.stopHold()
                 self.skipRest()
+            } else if before.workout == nil && next.workout == nil {
+                // Still no workout: none of our sessions may be running either.
+                self.endOrphanSession()
             } else if next.workout != nil && next.workout?.id == before.workout?.id && next.entryIndex != before.entryIndex {
                 // The phone moved on (SessionCore.applySnapshot follows it): the new exercise starts
                 // from its first set not done, not from a set picked earlier here.

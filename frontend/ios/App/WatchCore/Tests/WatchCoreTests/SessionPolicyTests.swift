@@ -38,4 +38,15 @@ final class SessionPolicyTests: XCTestCase {
         }
         XCTAssertTrue(SessionPolicy.shouldStart(.recordHere, yielded: false, live: false, elsewhere: true))
     }
+
+    func testASessionWithNoWorkoutLeftEnds() {
+        let now = Date()
+        // the phone finished, the watch has no workout: the session ends (Dec 1: it ran for hours)
+        XCTAssertTrue(SessionPolicy.endsOrphan(workoutHere: false, openedForPhoneAt: nil, now: now))
+        XCTAssertTrue(SessionPolicy.endsOrphan(workoutHere: false, openedForPhoneAt: now.addingTimeInterval(-600), now: now))
+        // a workout here keeps it
+        XCTAssertFalse(SessionPolicy.endsOrphan(workoutHere: true, openedForPhoneAt: nil, now: now))
+        // the phone just opened the app for its workout, which has not come yet: kept
+        XCTAssertFalse(SessionPolicy.endsOrphan(workoutHere: false, openedForPhoneAt: now.addingTimeInterval(-10), now: now))
+    }
 }

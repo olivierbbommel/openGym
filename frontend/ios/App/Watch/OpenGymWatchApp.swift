@@ -50,14 +50,17 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate {
     /// Back in front with a workout running and no workout session (it failed to start, or watchOS
     /// ended it while Apple's Workout app ran a gym machine): a new one starts, so the heart rate is
     /// measured again and the app stays in front through the rests.
+    /// With no workout, a workout session still running is ended instead (SessionStore.endOrphanSession).
     func applicationDidBecomeActive() {
-        guard let wid = store.state.workout?.id, !store.isDemo else { return }
+        guard !store.isDemo else { return }
+        guard let wid = store.state.workout?.id else { store.endOrphanSession(); return }
         store.health.resume(workoutId: wid)
     }
 
     /// Relaunched after being killed mid-workout: the Apple Health session watchOS kept running.
+    /// If the phone's end came while it was coming back, it ends now (the end found nothing to end).
     func handleActiveWorkoutRecovery() {
-        store.health.recover(workoutId: store.state.workout?.id)
+        store.health.recover(workoutId: store.state.workout?.id) { [store] in store.endOrphanSession() }
     }
 }
 

@@ -189,7 +189,9 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     /// The app was killed (or crashed) with a workout session running: watchOS kept the session and
     /// hands it back here, with everything it measured. Taken up as if never gone; a session this
     /// launch started meanwhile is dropped (one workout in Apple Health, not two).
-    func recover(workoutId wid: String?) {
+    /// `done`: told once a session came back and is held here (SessionStore ends it when the workout
+    /// had already ended on the phone by then).
+    func recover(workoutId wid: String?, done: (() -> Void)? = nil) {
         guard HKHealthStore.isHealthDataAvailable() else { return }
         store.recoverActiveWorkoutSession { recovered, _ in
             DispatchQueue.main.async {
@@ -211,6 +213,30 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 if let q = self.query { self.store.stop(q) }
                 self.startQuery(from: s.startDate ?? Date())
                 self.running = true
+                done?()
+            }
+        }
+    }
+
+    /// No workout on this watch any more, yet a workout session of ours runs: one watchOS handed back
+    /// after a relaunch once the phone's end had already come (end() found nothing to end then), or
+    /// one nothing ever ended. watchOS keeps bringing a workout app back to the front while its
+    /// session runs, so it ends here, saved (its sync id keeps it one workout with the phone's).
+    /// One held here ends at once; else watchOS is asked for one it kept running for this app.
+    func endOrphan() {
+        wanted = false
+        if session != nil || running { end(save: true); return }
+        guard HKHealthStore.isHealthDataAvailable() else { return }
+        store.recoverActiveWorkoutSession { recovered, _ in
+            DispatchQueue.main.async {
+                guard let s = recovered, self.session == nil, !self.wanted else { return }
+                let b = s.associatedWorkoutBuilder()
+                s.delegate = self
+                b.delegate = self
+                self.session = s
+                self.builder = b
+                self.lastError = "a workout session left running with no workout: ended"
+                self.end(save: true)
             }
         }
     }

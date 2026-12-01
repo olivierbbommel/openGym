@@ -51,4 +51,17 @@ public enum SessionPolicy {
     public static func clearsYield(_ trigger: Trigger) -> Bool {
         trigger == .newWorkout || trigger == .recordHere
     }
+
+    /// How long a session started because the phone opened the app (HealthKit's startWatchApp) may
+    /// run before the phone's workout reaches the watch.
+    public static let phoneOpenGrace: TimeInterval = 90
+
+    /// Whether a session of ours still running is left over and ends: no workout on the watch, and
+    /// not one the phone has just opened the app for (its workout is on its way). watchOS brings a
+    /// workout app back to the front for as long as its session runs.
+    public static func endsOrphan(workoutHere: Bool, openedForPhoneAt: Date?, now: Date) -> Bool {
+        if workoutHere { return false }
+        if let at = openedForPhoneAt, now.timeIntervalSince(at) < phoneOpenGrace { return false }
+        return true
+    }
 }
