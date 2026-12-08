@@ -53,7 +53,7 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate {
     /// With no workout, a workout session still running is ended instead (SessionStore.endOrphanSession).
     func applicationDidBecomeActive() {
         guard !store.isDemo else { return }
-        guard let wid = store.state.workout?.id else { store.endOrphanSession(); return }
+        guard let wid = store.state.workout?.id else { store.endOrphanSession(); store.health.askForNewTypes(); return }
         store.health.resume(workoutId: wid)
     }
 
@@ -1466,6 +1466,11 @@ struct DebugView: View {
                 Text(verbatim: "clips: \(store.clips.count)").font(.caption2)
                 Text(verbatim: "health: \(store.health.enabled ? "on" : "off"), \(store.health.running ? "running" : "idle")").font(.caption2)
                 if let e = store.health.lastError { Text(verbatim: "session error: \(e)").font(.caption2).foregroundStyle(.orange) }
+                Divider()
+                // The Apple Health session's story: started, lost, recovered, saved (kept across launches).
+                ForEach(Array(store.health.log.reversed().enumerated()), id: \.offset) { pair in
+                    Text(verbatim: pair.element).font(.system(size: 10)).foregroundStyle(.secondary)
+                }
                 Divider()
                 ForEach(Array(store.clipLog.reversed().enumerated()), id: \.offset) { pair in
                     Text(verbatim: pair.element).font(.system(size: 10)).foregroundStyle(.secondary)

@@ -664,6 +664,14 @@ enum SessionCore {
     }
 
     /// The workout as the summary shows it at its end (here, or on the phone).
+    /// The workout's effort for Apple Fitness (1 to 10): the mean of its done sets' RPE, or of
+    /// 10 minus their reps in reserve. Nil when no set was rated.
+    static func effort(_ w: ActiveWorkout) -> Double? {
+        let rated = w.entries.flatMap { $0.sets }.filter { $0.done && !$0.warmup }.compactMap { s in s.rpe ?? s.rir.map { 10 - $0 } }
+        guard !rated.isEmpty else { return nil }
+        return min(10, max(1, (rated.reduce(0, +) / Double(rated.count)).rounded()))
+    }
+
     static func summary(_ w: ActiveWorkout, end: Double, startedAt: Double? = nil, endedOnPhone: Bool = false) -> WorkoutSummary {
         var sets = 0, volume = 0.0
         var prs: [String] = []

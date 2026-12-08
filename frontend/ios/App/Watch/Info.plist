@@ -22,6 +22,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>openGym shows your heart rate during a workout and next to each set.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>OliGym marks where you trained on the workout's map in Apple Fitness.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>openGym saves your workouts to Apple Health when you switch it on.</string>
 	<key>WKBackgroundModes</key>

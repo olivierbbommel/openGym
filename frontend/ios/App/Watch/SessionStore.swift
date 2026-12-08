@@ -142,14 +142,11 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             state = saved
             loadTargets()
             // The Apple Health session of a workout that was running when the app was killed is
-            // recovered (WatchAppDelegate.handleActiveWorkoutRecovery); a new one starts only if
-            // none came back by then, so one workout never becomes two.
+            // taken back from watchOS; a new one starts only once watchOS said it kept none (a new
+            // one before that ended the kept one, and everything it had measured was lost).
             if let w = saved.workout {
                 workoutSeenAt = w.start.map { Date(timeIntervalSince1970: $0 / 1000) }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                    guard let self = self, self.state.workout?.id == w.id else { return }
-                    self.health.start(workoutId: w.id, trigger: .activation)
-                }
+                health.recover(workoutId: w.id, startIfNone: true)
             }
         }
         health.onStatus = { [weak self] in self?.sendStatus() }
@@ -303,7 +300,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
                                                        startedAt: self.workoutSeenAt.map { $0.timeIntervalSince1970 * 1000 }, endedOnPhone: true)
                 }
                 self.ran(ended.id)
-                self.health.end(save: true) { totals in self.addTotals(totals) }
+                self.health.end(save: true, effort: SessionCore.effort(ended)) { totals in self.addTotals(totals) }
                 self.dropClips()
                 self.stopHold()
                 self.skipRest()
@@ -635,7 +632,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         guard let ev = event else { return }
         if let w = ended { summary = SessionCore.summary(w, end: now, startedAt: workoutSeenAt.map { $0.timeIntervalSince1970 * 1000 }) }
         ran(ended?.id)
-        health.end(save: true) { [weak self] totals in self?.addTotals(totals) }
+        health.end(save: true, effort: ended.flatMap(SessionCore.effort)) { [weak self] totals in self?.addTotals(totals) }
         stopHold()
         skipRest()
         dropClips()
