@@ -42,6 +42,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private var wanted = false
     /// recoverActiveWorkoutSession is under way: no new session meanwhile (it would end that one).
     private var recovering = false
+    /// A start asked for during that recovery: done once watchOS said it kept no session.
+    private var pendingStart: SessionPolicy.Trigger?
 
     /// { avg, max } over a stretch of the session, or nil without readings in it.
     func stats(from start: Date, to end: Date) -> [String: Double]? {
@@ -70,9 +72,13 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     /// Apple Health on since before the route and the effort were asked for (build 21): asked once,
     /// at the start screen (WatchAppDelegate), not when a workout begins.
     func askForNewTypes() {
-        guard enabled, HKHealthStore.isHealthDataAvailable(),
-              store.authorizationStatus(for: HKSeriesType.workoutRoute()) == .notDetermined else { return }
-        requestAuthorization { _ in }
+        guard enabled, HKHealthStore.isHealthDataAvailable() else { return }
+        if store.authorizationStatus(for: HKSeriesType.workoutRoute()) == .notDetermined {
+            requestAuthorization { _ in }
+        } else if locations.authorizationStatus == .notDetermined {
+            // The location, also here rather than when a workout starts (build 21 asked then).
+            locations.requestWhenInUseAuthorization()
+        }
     }
 
     /// "on", "off" or "denied", for the phone's Settings → Apple Watch.
@@ -187,7 +193,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         if live { tag(); return }
         // watchOS is handing back the session of this app's last launch (recover): that one, not a
         // second one, which would end it and lose all it measured.
-        if recovering { return }
+        if recovering { pendingStart = trigger; note("session start waits for watchOS's recovery"); return }
         // A session that failed or was ended by the system is no session: saved and dropped first.
         if let s = session, let b = builder { salvage(s, b) }
         if session != nil { drop() }
@@ -209,7 +215,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             session = s
             builder = b
             freshSession = true
-            route = b.seriesBuilder(for: HKSeriesType.workoutRoute()) as? HKWorkoutRouteBuilder
+            route = HKWorkoutRouteBuilder(healthStore: store, device: nil)
             samples = []
             heartRate = nil
             calories = nil
@@ -243,9 +249,12 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         store.recoverActiveWorkoutSession { recovered, _ in
             DispatchQueue.main.async {
                 self.recovering = false
+                let pending = self.pendingStart ?? (startIfNone ? .activation : nil)
+                self.pendingStart = nil
+                let startNow = { if let t = pending, self.wanted || wid != nil { self.start(workoutId: wid ?? self.workoutId, trigger: t) } }
                 guard let s = recovered else {
                     // Nothing kept running: a workout here still gets its session.
-                    if startIfNone, let wid = wid { self.start(workoutId: wid, trigger: .activation) }
+                    startNow()
                     return
                 }
                 let b = s.associatedWorkoutBuilder()
@@ -253,7 +262,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                     // Ended while the app was gone: what it measured is saved, not lost.
                     self.note("recovered an ended session")
                     self.salvage(s, b)
-                    if startIfNone, let wid = wid { self.start(workoutId: wid, trigger: .activation) }
+                    startNow()
                     return
                 }
                 // Asked twice (the relaunch and WatchAppDelegate): the session is held here already.
@@ -269,7 +278,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 self.session = s
                 self.builder = b
                 self.freshSession = false
-                self.route = b.seriesBuilder(for: HKSeriesType.workoutRoute()) as? HKWorkoutRouteBuilder
+                // Its location fixes went with the last launch: none on this part's map.
+                self.route = nil
                 self.wanted = true
                 if let wid = wid { self.workoutId = wid }
                 self.tagged = nil
@@ -397,6 +407,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             return
         }
         note(save ? "workout finished" : "workout discarded")
+        let r = route
         s.end()
         b.endCollection(withEnd: Date()) { _, _ in
             var out = hr
@@ -406,26 +417,29 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
             }
             if let totals = totals { DispatchQueue.main.async { totals(out) } }
             if save {
-                self.finish(b, effort: effort)
+                self.finish(b, route: r, effort: effort)
             } else {
                 b.discardWorkout()
             }
         }
         session = nil
         builder = nil
-        route = nil
-        DispatchQueue.main.async {
-            self.running = false
-            self.heartRate = nil
-        }
+        // At once, not later on the main queue: a start() right after this end() set running to
+        // true, and a late false here left the new session running while the app said it was not
+        // (rest-end notifications on top of the workout, the watch face after each rest).
+        running = false
+        heartRate = nil
     }
 
     /// Saves what a builder collected, its route with it, and the workout's effort (1 to 10, watchOS 11+).
-    private func finish(_ b: HKLiveWorkoutBuilder, effort: Double? = nil) {
+    private func finish(_ b: HKLiveWorkoutBuilder, route: HKWorkoutRouteBuilder? = nil, effort: Double? = nil) {
         b.finishWorkout { [weak self] workout, error in
             guard let self = self else { return }
             guard let w = workout else { self.note("save failed: \(error?.localizedDescription ?? "no workout")"); return }
             self.note("saved to Apple Health: \(Int((w.duration / 60).rounded())) min")
+            route?.finishRoute(with: w, metadata: nil) { saved, error in
+                self.note(saved != nil ? "location saved with it" : "no location: \(error?.localizedDescription ?? "no fix")")
+            }
             guard let effort = effort, effort >= 1 else { return }
             if #available(watchOS 11.0, *), let type = HKQuantityType.quantityType(forIdentifier: .workoutEffortScore) {
                 let sample = HKQuantitySample(type: type, quantity: HKQuantity(unit: .appleEffortScore(), doubleValue: min(10, effort.rounded())),
@@ -441,8 +455,9 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     /// still holds everything measured until then, saved as a workout of its own instead of lost.
     private func salvage(_ s: HKWorkoutSession, _ b: HKLiveWorkoutBuilder) {
         stopLocating()
+        let r = route
         if s.state != .ended { s.end() }
-        b.endCollection(withEnd: Date()) { [weak self] _, _ in self?.finish(b) }
+        b.endCollection(withEnd: Date()) { [weak self] _, _ in self?.finish(b, route: r) }
     }
 
     /* ---------- where the workout is: a few location fixes for its route (Fitness's map) ---------- */
@@ -460,19 +475,35 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         locations.activityType = .fitness
         locations.desiredAccuracy = kCLLocationAccuracyBest
         fixes = 0
+        bestFix = nil
         locatingUntil = Date().addingTimeInterval(180)
+        // Nothing comes after the 3 minutes on their own (a still gym): stop then anyway.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 181) { [weak self] in
+            if let self = self, Date() > self.locatingUntil { self.stopLocating() }
+        }
         if locations.authorizationStatus == .notDetermined { locations.requestWhenInUseAuthorization() }
         locations.startUpdatingLocation()
     }
 
+    /// The most accurate fix so far: indoors none may reach 100 m, and the gym's rough place on the
+    /// map beats no map at all.
+    private var bestFix: CLLocation?
+
     private func stopLocating() {
         locations.stopUpdatingLocation()
         locatingUntil = .distantPast
+        if fixes == 0, let best = bestFix, let r = route {
+            r.insertRouteData([best]) { _, _ in }
+            fixes = 1
+        }
+        bestFix = nil
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations found: [CLLocation]) {
+        guard running, route != nil else { stopLocating(); return }
+        for f in found where f.horizontalAccuracy >= 0 && f.horizontalAccuracy < (bestFix?.horizontalAccuracy ?? 5000) { bestFix = f }
         let good = found.filter { $0.horizontalAccuracy >= 0 && $0.horizontalAccuracy <= 100 }
-        if let r = route, !good.isEmpty, running {
+        if let r = route, !good.isEmpty {
             r.insertRouteData(good) { _, _ in }
             fixes += good.count
         }
