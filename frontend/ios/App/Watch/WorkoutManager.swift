@@ -278,8 +278,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 self.session = s
                 self.builder = b
                 self.freshSession = false
-                // Its location fixes went with the last launch: none on this part's map.
-                self.route = nil
+                // The last launch's location fixes went with it: taken again for this one.
+                self.route = HKWorkoutRouteBuilder(healthStore: self.store, device: nil)
                 self.wanted = true
                 if let wid = wid { self.workoutId = wid }
                 self.tagged = nil
@@ -287,6 +287,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
                 if let q = self.query { self.store.stop(q) }
                 self.startQuery(from: s.startDate ?? Date())
                 self.running = true
+                self.locate()
                 done?()
             }
         }
@@ -303,7 +304,8 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         guard HKHealthStore.isHealthDataAvailable() else { return }
         store.recoverActiveWorkoutSession { recovered, _ in
             DispatchQueue.main.async {
-                guard let s = recovered, self.session == nil, !self.wanted else { return }
+                // One already ended (just finished here) is no orphan: finishing it again fails.
+                guard let s = recovered, self.session == nil, !self.wanted, s.state != .ended, s.state != .stopped else { return }
                 let b = s.associatedWorkoutBuilder()
                 s.delegate = self
                 b.delegate = self
